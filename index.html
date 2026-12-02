@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<base target="_top">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Absensi Sales</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background:#eef2ee; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:#16231f; }
+  .field { width:100%; border:1.5px solid #c9d4cd; border-radius:.75rem; padding:.7rem .85rem; background:#fff; font-size:16px; }
+  .field:focus { outline:none; border-color:#1f6f5c; box-shadow:0 0 0 3px rgba(31,111,92,.18); }
+  .act input:checked + div { background:#1f6f5c; color:#fff; border-color:#1f6f5c; }
+  .act div { border:1.5px solid #c9d4cd; background:#fff; border-radius:.75rem; padding:.7rem .85rem; font-weight:600; }
+  .lbl { display:block; font-size:.85rem; font-weight:600; margin-bottom:.35rem; color:#33463f; }
+</style>
+</head>
+<body class="min-h-screen">
+<main class="max-w-md mx-auto p-4 pb-10">
+  <header class="mb-4">
+    <h1 class="text-2xl font-bold">Absensi & Kunjungan Sales</h1>
+    <p id="today" class="text-sm text-gray-600"></p>
+  </header>
+
+  <!-- Status GPS -->
+  <section class="rounded-xl p-3 mb-4 flex items-center justify-between gap-3" id="gpsBox" style="background:#fff;border:1.5px solid #c9d4cd">
+    <div>
+      <div class="text-sm font-semibold">Lokasi GPS</div>
+      <div id="gpsStatus" class="text-sm text-gray-600">Mencari lokasi…</div>
+    </div>
+    <button type="button" id="btnGps" class="shrink-0 text-sm font-semibold px-3 py-2 rounded-lg text-white" style="background:#1f6f5c">Refresh Lokasi</button>
+  </section>
+
+  <div id="form" class="space-y-4">
+    <div>
+      <label class="lbl" for="sales">Nama Sales</label>
+      <select id="sales" class="field"><option value="">Memuat daftar…</option></select>
+    </div>
+
+    <div>
+      <span class="lbl">Jenis Aktivitas</span>
+      <div class="grid gap-2">
+        <label class="act"><input type="radio" name="activity" value="Check-In Masuk" class="sr-only" checked><div>Check-In Masuk</div></label>
+        <label class="act"><input type="radio" name="activity" value="Kunjungan Toko / Order" class="sr-only"><div>Kunjungan Toko / Order</div></label>
+        <label class="act"><input type="radio" name="activity" value="Check-Out Pulang" class="sr-only"><div>Check-Out Pulang</div></label>
+      </div>
+    </div>
+
+    <div id="storeWrap" class="hidden">
+      <label class="lbl" for="store">Nama Toko / Klien <span class="text-red-600">*</span></label>
+      <input id="store" type="text" class="field" placeholder="Contoh: Toko Maju Jaya">
+    </div>
+
+    <div>
+      <label class="lbl" for="photo">Foto Kunjungan / Selfie <span class="text-red-600">*</span></label>
+      <input id="photo" type="file" accept="image/*" capture="environment" class="hidden">
+      <button type="button" id="btnPhoto" class="field text-left font-semibold" style="border-style:dashed">📷 Ambil foto dengan kamera</button>
+      <img id="preview" class="hidden mt-2 rounded-xl w-full" alt="Pratinjau foto">
+      <p id="photoInfo" class="text-xs text-gray-500 mt-1"></p>
+    </div>
+
+    <div>
+      <label class="lbl" for="order">Detail Orderan <span class="font-normal text-gray-500">(opsional)</span></label>
+      <textarea id="order" rows="3" class="field" placeholder="Daftar barang yang dipesan"></textarea>
+    </div>
+
+    <div>
+      <label class="lbl" for="payment">Jumlah Pembayaran Tagihan</label>
+      <div class="flex items-center gap-2">
+        <span class="font-semibold">Rp</span>
+        <input id="payment" type="text" inputmode="numeric" class="field" value="0">
+      </div>
+    </div>
+
+    <div>
+      <label class="lbl" for="note">Catatan Tambahan</label>
+      <input id="note" type="text" class="field">
+    </div>
+
+    <div id="msg" class="hidden rounded-xl p-3 text-sm font-semibold"></div>
+
+    <button id="btnSubmit" type="button" disabled class="w-full py-4 rounded-xl text-white font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed" style="background:#1f6f5c">Kirim Laporan</button>
+    <p id="hint" class="text-xs text-center text-gray-500">Tombol aktif setelah lokasi GPS didapat.</p>
+  </div>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { lat: null, lng: null, acc: null, photo: null, busy: false };
+
+  $('today').textContent = new Date().toLocaleDateString('id-ID', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+
+  // ---------- Daftar sales ----------
+  google.script.run.withSuccessHandler(function (list) {
+    var sel = $('sales');
+    sel.innerHTML = '<option value="">— Pilih nama sales —</option>' +
+      list.map(function (n) { return '<option>' + n + '</option>'; }).join('');
+    try { var s = localStorage.getItem('sales'); if (s && list.indexOf(s) > -1) sel.value = s; } catch (e) {}
+    refreshBtn();
+  }).withFailureHandler(function () {
+    $('sales').innerHTML = '<option value="">Gagal memuat daftar</option>';
+  }).getSalesList();
+
+  // ---------- GPS ----------
+  function getGps() {
+    state.lat = state.lng = null; refreshBtn();
+    setGps('Mencari lokasi…', '#6b7280');
+    if (!navigator.geolocation) return setGps('Browser tidak mendukung GPS.', '#b91c1c');
+    navigator.geolocation.getCurrentPosition(function (p) {
+      state.lat = p.coords.latitude; state.lng = p.coords.longitude; state.acc = p.coords.accuracy;
+      var q = state.acc <= 30 ? 'baik' : state.acc <= 100 ? 'cukup' : 'rendah';
+      setGps('✔ ' + state.lat.toFixed(5) + ', ' + state.lng.toFixed(5) + ' (akurasi ±' + Math.round(state.acc) + ' m, ' + q + ')',
+             state.acc <= 100 ? '#166534' : '#b45309');
+      refreshBtn();
+    }, function (e) {
+      var m = e.code === 1 ? 'Izin lokasi ditolak. Aktifkan izin lokasi di browser.' :
+              e.code === 3 ? 'Waktu habis. Coba Refresh Lokasi.' : 'Lokasi tidak tersedia.';
+      setGps('✖ ' + m, '#b91c1c');
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  }
+  function setGps(t, c) { $('gpsStatus').textContent = t; $('gpsStatus').style.color = c; }
+  $('btnGps').onclick = getGps;
+  getGps();
+
+  // ---------- Aktivitas ----------
+  function activity() { return document.querySelector('input[name=activity]:checked').value; }
+  document.querySelectorAll('input[name=activity]').forEach(function (r) {
+    r.onchange = function () { $('storeWrap').classList.toggle('hidden', activity() !== 'Kunjungan Toko / Order'); };
+  });
+
+  // ---------- Foto + kompresi Canvas ----------
+  $('btnPhoto').onclick = function () { $('photo').click(); };
+  $('photo').onchange = function () {
+    var f = this.files[0]; if (!f) return;
+    $('photoInfo').textContent = 'Memproses foto…';
+    var img = new Image(), url = URL.createObjectURL(f);
+    img.onload = function () {
+      var w = Math.min(800, img.width), h = Math.round(img.height * (w / img.width));
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      state.photo = c.toDataURL('image/jpeg', 0.7);
+      URL.revokeObjectURL(url);
+      $('preview').src = state.photo; $('preview').classList.remove('hidden');
+      $('photoInfo').textContent = 'Ukuran terkompres ± ' + Math.round(state.photo.length * 0.75 / 1024) + ' KB';
+      $('btnPhoto').textContent = '📷 Ganti foto'; refreshBtn();
+    };
+    img.onerror = function () { $('photoInfo').textContent = 'Foto gagal dibaca, coba lagi.'; };
+    img.src = url;
+  };
+
+  // ---------- Input rupiah ----------
+  $('payment').oninput = function () {
+    var n = this.value.replace(/\D/g, '') || '0';
+    this.value = Number(n).toLocaleString('id-ID');
+  };
+  $('payment').onfocus = function () { if (this.value === '0') this.select(); };
+
+  // ---------- Tombol submit ----------
+  function refreshBtn() {
+    $('btnSubmit').disabled = state.busy || state.lat === null;
+    $('hint').style.display = state.lat === null ? 'block' : 'none';
+  }
+  function show(text, ok) {
+    var m = $('msg'); m.textContent = text; m.classList.remove('hidden');
+    m.style.background = ok ? '#dcfce7' : '#fee2e2'; m.style.color = ok ? '#166534' : '#991b1b';
+    m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  $('btnSubmit').onclick = function () {
+    if (state.busy) return;
+    $('msg').classList.add('hidden');
+    if (state.lat === null) return show('Lokasi GPS belum didapat.', false);
+    if (!$('sales').value) return show('Pilih nama sales dulu.', false);
+    if (activity() === 'Kunjungan Toko / Order' && !$('store').value.trim()) return show('Nama toko wajib diisi untuk Kunjungan Toko.', false);
+    if (!state.photo) return show('Ambil foto dengan kamera dulu.', false);
+
+    state.busy = true; refreshBtn();
+    var b = $('btnSubmit'); b.textContent = '⏳ Mengirim Data…';
+
+    var payload = {
+      sales: $('sales').value, activity: activity(), store: $('store').value.trim(),
+      lat: state.lat, lng: state.lng, accuracy: state.acc, photo: state.photo,
+      order: $('order').value.trim(), payment: Number($('payment').value.replace(/\D/g, '')) || 0,
+      note: $('note').value.trim()
+    };
+    try { localStorage.setItem('sales', payload.sales); } catch (e) {}
+
+    google.script.run.withSuccessHandler(function (r) {
+      done(); show(r.message, r.ok);
+      if (r.ok) resetForm();
+    }).withFailureHandler(function (e) {
+      done(); show('Gagal mengirim: ' + (e && e.message ? e.message : e) + '. Periksa sinyal lalu coba lagi.', false);
+    }).submitReport(payload);
+  };
+  function done() { state.busy = false; $('btnSubmit').textContent = 'Kirim Laporan'; refreshBtn(); }
+  function resetForm() {
+    state.photo = null; $('photo').value = ''; $('preview').classList.add('hidden');
+    $('photoInfo').textContent = ''; $('btnPhoto').textContent = '📷 Ambil foto dengan kamera';
+    ['store', 'order', 'note'].forEach(function (i) { $(i).value = ''; });
+    $('payment').value = '0';
+    document.querySelector('input[name=activity]').checked = true;
+    $('storeWrap').classList.add('hidden'); getGps();
+  }
+})();
+</script>
+</body>
+</html>
